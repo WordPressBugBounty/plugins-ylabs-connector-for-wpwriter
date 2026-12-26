@@ -2,7 +2,7 @@
 /**
  * Plugin Name: YLabs AI Site Manager with ChatGPT and Claude
  * Description: Connect WordPress to WPWriter so you can manage posts, SEO and media from ChatGPT or Claude.
- * Version: 1.16.0
+ * Version: 1.17.0
  * Author: YLabs
  * Author URI: https://www.wpwriter.com
  * License: GPLv2 or later
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WPM_CONNECTOR_VERSION', '1.16.0' );
+define( 'WPM_CONNECTOR_VERSION', '1.17.0' );
 
 // Storage keys.
 const WPM_CONNECTOR_OPTION_CONNECTIONS = 'wpm_connector_connections';
@@ -28,6 +28,10 @@ const WPM_CONNECTOR_OPTION_HUB_URL     = 'wpm_connector_hub_url';
 // Legacy keys (for migration from v1.4.0 and earlier).
 const WPM_CONNECTOR_LEGACY_TOKEN_HASH = 'wpm_connector_token_hash';
 const WPM_CONNECTOR_LEGACY_USER_ID    = 'wpm_connector_user_id';
+
+// Advanced Custom Fields: only the fields an administrator allows (1.17.0).
+require_once __DIR__ . '/acf-fields.php';
+require_once __DIR__ . '/cache-clear.php';
 
 /**
  * Get hub url.
@@ -359,6 +363,22 @@ function wpm_connector_permission( $capability ) {
 }
 
 /**
+ * The connection a token belongs to.
+ *
+ * @param string $token The token as sent.
+ * @return array|null
+ */
+function wpm_connector_find_connection( $token ) {
+	$candidate_hash = hash( 'sha256', trim( $token ) );
+	foreach ( wpm_connector_get_connections() as $conn ) {
+		if ( isset( $conn['token_hash'] ) && hash_equals( $conn['token_hash'], $candidate_hash ) ) {
+			return $conn;
+		}
+	}
+	return null;
+}
+
+/**
  * Authenticate request.
  *
  * @param WP_REST_Request $request The REST request.
@@ -370,20 +390,11 @@ function wpm_connector_authenticate_request( WP_REST_Request $request ) {
 		return new WP_Error( 'wpm_missing_token', 'Missing connector token.', array( 'status' => 401 ) );
 	}
 
-	$connections = wpm_connector_get_connections();
-	if ( empty( $connections ) ) {
+	if ( empty( wpm_connector_get_connections() ) ) {
 		return new WP_Error( 'wpm_not_connected', 'Connector is not configured. Pair the site from the plugin page.', array( 'status' => 401 ) );
 	}
 
-	$candidate_hash     = hash( 'sha256', trim( $token ) );
-	$matched_connection = null;
-
-	foreach ( $connections as $conn ) {
-		if ( isset( $conn['token_hash'] ) && hash_equals( $conn['token_hash'], $candidate_hash ) ) {
-			$matched_connection = $conn;
-			break;
-		}
-	}
+	$matched_connection = wpm_connector_find_connection( $token );
 
 	if ( ! $matched_connection ) {
 		return new WP_Error( 'wpm_invalid_token', 'Invalid connector token.', array( 'status' => 401 ) );
@@ -579,7 +590,8 @@ function wpm_connector_rest_pair( WP_REST_Request $request ) {
  * Remote scope (1.15.0): the connector's proxies forward only these requests (fail closed; anything not listed is refused).
  * Every request also runs under the token capability limit (wpm_connector_token_denied_caps()).
  *
- * Routes under wp/v2, all methods: posts, pages, media, categories, tags, comments, menus, menu-items, menu-locations.
+ * Routes under wp/v2, all methods: posts, pages, product, media, categories, tags, comments, menus, menu-items, menu-locations.
+ * The same for the site's own public content types (podcasts, events, recipes, ...), see wpm_connector_is_public_type_path().
  * wp/v2, read only (GET/HEAD/OPTIONS): types, taxonomies, statuses, search, users.
  * wp/v2/settings: never forwarded; wpm_connector_rest_proxy() answers it itself with the display settings only.
  * wc/v3: products (including products/categories, tags, attributes, variations and reviews).
@@ -610,8 +622,9 @@ function wpm_connector_proxy_scope_error( $api_namespace, $path, $method, $param
 		if ( false !== strpos( $path, 'application-passwords' ) ) {
 			return wpm_connector_out_of_scope_error();
 		}
+		// 'product': WPWriter looks for an item by its number in posts, pages and products; without a shop WordPress itself says 404.
 		$content = array( 'posts', 'pages', 'media', 'categories', 'tags', 'comments', 'menus', 'menu-items', 'menu-locations' );
-		if ( in_array( $first, $content, true ) ) {
+		if ( in_array( $first, $content, true ) || wpm_connector_is_item_path( $path, 'product' ) || wpm_connector_is_public_type_path( $path ) ) {
 			return null;
 		}
 		$read_only = array( 'types', 'taxonomies', 'statuses', 'search', 'users' );
@@ -625,6 +638,39 @@ function wpm_connector_proxy_scope_error( $api_namespace, $path, $method, $param
 	}
 
 	return wpm_connector_out_of_scope_error();
+}
+
+/**
+ * Whether a path is the list of one content type, one item of it, or that item's saved versions; nothing else below it.
+ *
+ * @param string $path Lower-case path below wp/v2, without a query.
+ * @param string $base The type's address.
+ * @return bool
+ */
+function wpm_connector_is_item_path( $path, $base ) {
+	return 1 === preg_match( '#^' . preg_quote( $base, '#' ) . '(/\d+(/(revisions|autosaves)(/\d+)?)?)?$#D', $path );
+}
+
+/**
+ * Whether a path below wp/v2 belongs to a public content type that the site or one of its plugins added. The type must be
+ * open to visitors and to the REST API; WordPress then checks the user's own rights for it. A type that uses the address
+ * of another core route, or an address with a slash, stays closed, and so does everything another plugin adds below it.
+ *
+ * @param string $path Lower-case path below wp/v2, without a query.
+ * @return bool
+ */
+function wpm_connector_is_public_type_path( $path ) {
+	$closed = array( 'plugins', 'themes', 'users', 'settings', 'block-directory', 'block-types', 'blocks', 'widgets', 'widget-types', 'sidebars', 'templates', 'template-parts', 'navigation', 'global-styles', 'font-families', 'font-collections', 'types', 'taxonomies', 'statuses', 'search', 'block-patterns', 'pattern-directory', 'block-renderer', 'menus', 'menu-items', 'menu-locations', 'media', 'comments', 'icons' );
+	foreach ( get_post_types( array( 'public' => true, 'show_in_rest' => true, '_builtin' => false ), 'objects' ) as $type ) {
+		if ( ! empty( $type->rest_namespace ) && 'wp/v2' !== $type->rest_namespace ) {
+			continue;
+		}
+		$base = strtolower( $type->rest_base ? (string) $type->rest_base : $type->name );
+		if ( false === strpos( $base, '/' ) && ! in_array( $base, $closed, true ) && wpm_connector_is_item_path( $path, $base ) ) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /**
@@ -661,6 +707,24 @@ function wpm_connector_out_of_scope_error() {
 	return new WP_Error(
 		'wpm_connector_out_of_scope',
 		'This connector version does not perform site administration (plugins, themes, users, settings). Make that change in wp-admin.',
+		array( 'status' => 403 )
+	);
+}
+
+/**
+ * A write with ACF's own "acf" input. A field group that is set to "Show in REST API" would take it without asking which
+ * fields the site's administrator opened, so custom fields are changed only on this plugin's own route.
+ *
+ * @param WP_REST_Request $request The REST request.
+ * @return WP_Error|null Null when there is no such input.
+ */
+function wpm_connector_acf_input_error( WP_REST_Request $request ) {
+	if ( in_array( $request->get_method(), array( 'GET', 'HEAD', 'OPTIONS' ), true ) || ! $request->has_param( 'acf' ) ) {
+		return null;
+	}
+	return new WP_Error(
+		'wpm_connector_acf_input',
+		'Custom fields are not changed through this address. Use the custom fields route of this plugin; the administrator chooses there which fields are open. Nothing was saved.',
 		array( 'status' => 403 )
 	);
 }
@@ -712,6 +776,10 @@ function wpm_connector_rest_proxy( WP_REST_Request $request ) {
 	);
 	if ( is_wp_error( $scope ) ) {
 		return $scope;
+	}
+	$acf_input = wpm_connector_acf_input_error( $request );
+	if ( $acf_input ) {
+		return $acf_input;
 	}
 
 	$wp_request = new WP_REST_Request( $method, '/wp/v2/' . ltrim( $path, '/' ) );
@@ -789,6 +857,10 @@ function wpm_connector_rest_wc_proxy( WP_REST_Request $request ) {
 	$scope = wpm_connector_proxy_scope_error( 'wc/v3', $path, $method, array() );
 	if ( is_wp_error( $scope ) ) {
 		return $scope;
+	}
+	$acf_input = wpm_connector_acf_input_error( $request );
+	if ( $acf_input ) {
+		return $acf_input;
 	}
 
 	if ( ! class_exists( 'WooCommerce' ) ) {
@@ -1018,6 +1090,36 @@ add_action(
 	},
 	20
 ); // Priority 20 to run after post types are registered.
+
+/**
+ * WordPress leaves the fields above out of its REST answers when a post type was registered without 'custom-fields',
+ * so the SEO title of such a post could not be read or set. Opened only for a request of ours by somebody who may write
+ * posts: this plugin's routes with a valid token, or a sign-in with an application password. Visitors and the block editor
+ * (which signs in with a cookie) see no change.
+ */
+function wpm_connector_open_seo_meta_in_rest() {
+	if ( ! defined( 'REST_REQUEST' ) || ! REST_REQUEST ) {
+		return;
+	}
+	$route = isset( $GLOBALS['wp']->query_vars['rest_route'] ) ? $GLOBALS['wp']->query_vars['rest_route'] : '';
+	// Nobody is signed in yet at this moment, so the token, or WordPress's own check of the application password, is asked.
+	if ( wpm_connector_is_own_route( untrailingslashit( $route ) ) ) {
+		$token      = isset( $_SERVER['HTTP_X_WP_MANAGER_TOKEN'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_WP_MANAGER_TOKEN'] ) ) : '';
+		$connection = '' !== $token ? wpm_connector_find_connection( $token ) : null;
+		$user_id    = isset( $connection['wp_user_id'] ) ? (int) $connection['wp_user_id'] : 0;
+	} else {
+		$user_id = (int) wp_validate_application_password( false );
+	}
+	if ( $user_id <= 0 || ! user_can( $user_id, 'edit_posts' ) ) {
+		return;
+	}
+	foreach ( get_post_types( array( 'public' => true, 'show_in_rest' => true ), 'names' ) as $post_type ) {
+		if ( 'attachment' !== $post_type && ! post_type_supports( $post_type, 'custom-fields' ) ) {
+			add_post_type_support( $post_type, 'custom-fields' );
+		}
+	}
+}
+add_action( 'rest_api_init', 'wpm_connector_open_seo_meta_in_rest', 1 );
 
 /**
  * REST endpoint: Convert post type (post to page or vice versa).

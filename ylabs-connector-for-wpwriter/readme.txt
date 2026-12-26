@@ -2,9 +2,9 @@
 Contributors: ylabs
 Tags: mcp, chatgpt, claude, ai assistant, connector
 Requires at least: 5.6
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.16.0
+Stable tag: 1.17.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -94,6 +94,7 @@ WPWriter can:
 * edit menus, menu locations and widgets
 * read the active theme and which SEO plugin is installed, and save SEO fields on posts
 * edit WooCommerce products, if WooCommerce is installed
+* read or change the Advanced Custom Fields that an administrator chose under WPWriter > Custom fields (none at first)
 * read the site display settings, and change them only when you pair as an Administrator (site title, tagline, homepage settings, posts per page, date and time format, timezone, week start, site icon, site logo, default comment and ping status)
 
 WPWriter cannot:
@@ -174,6 +175,10 @@ WPWriter can automatically generate and set SEO titles, descriptions, and suppor
 * Rank Math
 * All in One SEO
 
+= Can WPWriter fill in my Advanced Custom Fields? =
+
+Yes, but only the fields you choose. An administrator goes to **WPWriter > Custom fields** and sets each field to "Read only" or "Read and change". All other fields stay private.
+
 = Are there any recommended companion plugins? =
 
 These plugins work well with WPWriter content. Install them yourself from the plugin directory if you want them:
@@ -211,12 +216,18 @@ All connection data and settings are removed from your WordPress database.
 
 == Changelog ==
 
-= 1.16.0 =
-* Added a Connect page that shows how to connect your site in ChatGPT and Claude, with an optional check that this site's REST API answers.
+= 1.17.0 =
+* New page WPWriter > Custom fields: choose which Advanced Custom Fields (ACF) WPWriter may read or change on your posts, pages and custom post types. Nothing is allowed until an administrator chooses it, and only fields that ACF shows on that post can be used. Supported field types: text, text area, number, true/false, checkbox, select, radio button and date picker.
+* After a change made by WPWriter the changed page is taken out of your page cache at once (SiteGround Speed Optimizer, WP Rocket, W3 Total Cache, WP Super Cache, Cache Enabler). Before, visitors could see the old page for a while on SiteGround.
+* WPWriter can work with the public custom post types of your site (podcasts, events, recipes and so on), with the rights of the connected user.
+* The SEO title and description can now also be set on custom post types that were registered without custom fields support.
 
 Earlier versions are listed in changelog.txt.
 
 == Upgrade Notice ==
+
+= 1.17.0 =
+You can now let WPWriter read or change single Advanced Custom Fields. No field is allowed until you choose it under WPWriter > Custom fields.
 
 = 1.16.0 =
 Adds a Connect page with the steps for ChatGPT and Claude.

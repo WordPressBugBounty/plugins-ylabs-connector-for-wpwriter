@@ -1,5 +1,8 @@
 == Changelog ==
 
+= 1.16.0 =
+* Added a Connect page that shows how to connect your site in ChatGPT and Claude, with an optional check that this site's REST API answers.
+
 = 1.15.0 =
 * Every WPWriter request now runs with content-level capabilities only, even when the site is paired as an Administrator: no plugin, theme, WordPress update, user, file editing, import/export, unfiltered upload or general-settings capabilities. Saving full HTML in posts and pages stays possible, as for a WordPress Editor.
 * Removed the endpoints that listed installed plugins and that read AI provider keys saved in Settings → Connectors. No stored secret ever leaves the site.

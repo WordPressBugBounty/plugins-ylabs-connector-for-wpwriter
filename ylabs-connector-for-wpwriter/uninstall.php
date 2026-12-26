@@ -18,6 +18,7 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 delete_option( 'wpm_connector_connections' );
 delete_option( 'wpm_connector_hub_url' );
 delete_option( 'wpm_connector_pairing_state' );
+delete_option( 'wpm_connector_acf_fields' );
 
 // Pull transport (1.13.0+).
 delete_option( 'wpm_connector_pull_armed_until' );
@@ -39,8 +40,13 @@ delete_transient( 'wpm_connector_pairing' );
 
 // Clean up any site meta in multisite.
 if ( is_multisite() ) {
-	// Get all sites.
-	$wpm_connector_sites = get_sites( array( 'fields' => 'ids' ) );
+	// Get all sites (without a number WordPress returns only the first 100).
+	$wpm_connector_sites = get_sites(
+		array(
+			'fields' => 'ids',
+			'number' => 0,
+		)
+	);
 
 	foreach ( $wpm_connector_sites as $wpm_connector_site_id ) {
 		switch_to_blog( $wpm_connector_site_id );
@@ -48,6 +54,7 @@ if ( is_multisite() ) {
 		delete_option( 'wpm_connector_connections' );
 		delete_option( 'wpm_connector_hub_url' );
 		delete_option( 'wpm_connector_pairing_state' );
+		delete_option( 'wpm_connector_acf_fields' );
 		delete_option( 'wpm_connector_token_hash' );
 		delete_option( 'wpm_connector_user_id' );
 		delete_transient( 'wpm_connector_pairing' );
